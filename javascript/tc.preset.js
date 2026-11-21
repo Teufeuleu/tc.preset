@@ -1800,11 +1800,11 @@ function onidle(x, y, but, cmd, shift, capslock, option, ctrl)
 		}
     }
     // jsui: modifier keys return 0 or 1
-    // v8ui: modifier keys return 0 or 1 (cmd), 2 (shift), 4 (ctrl), 8 (option/alt)
+    // v8ui: up to Max 9.2.1, modifier keys return 0 or 1 (cmd), 2 (shift), 4 (ctrl), 8 (option/alt)
     if (this.box.maxclass === "v8ui") {
-        shift /= 2;
-        ctrl /= 4;
-        option /= 8;
+        shift = shift > 0 ? 1 : 0;
+        ctrl = ctrl > 0 ? 1 : 0;
+        option = option > 0 ? 1 : 0;
     }
     if (shift_hold != shift || option_hold != option || control_hold != ctrl || cmd_hold !== cmd) {
         cmd_hold = cmd;
