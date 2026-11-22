@@ -113,7 +113,7 @@ var previous_active_slot = 0;   //Previously recalled slot
 var previous_target = 0;        //Here to deal with ongoing interpolations
 var selected_slot = 0;          //Last selected slot. Relevant especially when select_mode = 1. Otherwise it is the same as active_slot
 
-var mess_with_presets = ['insert', 'lockall', 'read', 'readagain', 'remove', 'renumber', 'storenext']; // Received messages that can mess with presets and thus requiring a resync
+var mess_with_presets = ['copy', 'insert', 'lockall', 'read', 'readagain', 'remove', 'renumber', 'storenext']; // Received messages that can mess with presets and thus requiring a resync
 var to_ignore = ['active', 'alias', 'current', 'dump', 'edited', 'interp', 'priority', 'subscription']; // Messages that can come from psto and should be ignored to avoid feedback loops
 var to_passthrough = ['clear', 'client_close', 'client_window', 'fade', 'fillempty', 'getactive', 'getalias', 'getclientlist', 'getcurrent', 'getedited', 'getinterp', 'getlockedslots', 'getpriority', 'getslotlist', 'getslotnamelist', 'getstoredvalue', 'getsubscriptionlist', 'grab', 'locate', 'purge', 'readagain', 'setall', 'setstoredvalue', 'storage_close', 'storagewindow', 'storeagain', 'subscribe', 'unsubscribe', 'writeagain', 'writejson', 'writexml']; // Messages that can be passed to psto 
 
@@ -143,9 +143,9 @@ var is_writing = 0;
 
 // Keeping track of various variables for dealing with color modes
 var requested_slot = -1; // Which slot we're waiting a value for (used in get_all_presets_metadata)
-var color_mode_candidate = 0; // Which color mode we're aiming
+var color_mode_candidate = 0; // Requested color mode. For modes 2 and 3 it is applied to color_mode once [pattr preset_metadata] is reachable
 var is_listening_to_subscriptionlist = 0; //Filters out received subscriptionlist messages when not updating slot color values
-var is_listening_to_clientlist = 0; //Filters out received clientlist messages when not updating slot color values
+var is_listening_to_clientlist = 0; // Set while looking for the preset_metadata address in the pattrstorage clientlist
 var waiting_for_alias = null; // Flag when waiting for a specific alias
 var metadata_pattr = null;
 var metadata_pattr_address;
@@ -181,6 +181,7 @@ function slot(left, top, right, bottom) {
     this.filled = false;
     this.created = null;
     this.modified = null;
+    this.meta_loaded = false; // True once the preset_metadata content of this slot has been read (or written by store())
 
     this.init_color = function() {
         this.color_index = 0;
@@ -197,6 +198,7 @@ function slot(left, top, right, bottom) {
         this.filled = false;
         this.created = null;
         this.modified = null;
+        this.meta_loaded = false;
     }
 
     this.set_geom = function(left, top, right, bottom) {
@@ -337,11 +339,8 @@ function calc_rows_columns(src) {
         }
     }
 	
-    if (slots.length < slots_highest ) {
-        for (var i = slots_count_display + 1; i <= slots_highest; i++) {
-            slots[i] = new slot();
-        }
-    }
+    // Make sure presets above the displayed area have a slot, without wiping existing ones
+    get_slot(slots_highest);
     paint_base();
     return true
 }
@@ -523,7 +522,6 @@ function paint()
     
     // Active slot
     if (is_dragging !== 1 && active_slot > 0 && active_slot <= slots_count_display) {
-        var opacity = active_slot_color[3];
         var opacity = control_hold && last_hovered == active_slot ? active_slot_color[3] * 0.7 : active_slot_color[3];
         mgraphics.set_source_rgba(active_slot_color[0], active_slot_color[1], active_slot_color[2], opacity);
         if (color_mode) {
@@ -579,7 +577,7 @@ function paint()
     }
 
     //Edited dot
-    if (active_slot_edited && active_slot > 0 && selected_slot <= slots_count_display) {
+    if (active_slot_edited && active_slot > 0 && active_slot <= slots_count_display) {
         mgraphics.set_source_rgba(edited_color);
         mgraphics.ellipse(slots[active_slot].left + 1, slots[active_slot].top + 1, slot_size/3, slot_size/3);
         mgraphics.fill();
@@ -803,26 +801,31 @@ function setcolor() {
         var args = arrayfromargs(arguments);
         var nb_args = args.length;
         var slot_nb = selected_slot;
-        if (nb_args < 1 || nb_args > 5 || nb_args === 3) {
-            error("color: wrong number of arguments.");
+        if (nb_args === 2 || nb_args === 5) {
+            // First argument is the target slot number
+            slot_nb = Math.floor(args[0]);
+        }
+        if (nb_args === 3 || nb_args > 5) {
+            error("color: wrong number of arguments.\n");
+        } else if (!(slot_nb >= 1) || slot_nb > slots_highest || !get_slot(slot_nb).filled) {
+            error("color: slot " + slot_nb + " is not a stored preset.\n");
         } else  {
+            var s = get_slot(slot_nb);
             if (nb_args === 0) {
                 // Reset colors of selected slot to default values
-                slots[selected_slot].init_color();
+                s.init_color();
             } else if (nb_args === 1) {
                 // Set the color index of the currently selected slot (for when color_mode is 2)
-                slots[selected_slot].color_index = Math.floor(args);
+                s.color_index = Math.floor(args[0]);
             } else if (nb_args === 2) {
                 // Set the color index to the 2nd argument for the slot number defined by the 1st argument
-                slot_nb = Math.floor(args[0]);
-                slots[slot_nb].color_index = Math.floor(args[1]);
+                s.color_index = Math.floor(args[1]);
             } else if (nb_args === 4) {
                 // Set the custom color of the currently selected slot (for when color_mode is 3)
-                slots[selected_slot].color_custom = [args[0], args[1], args[2], args[3]];
+                s.color_custom = [args[0], args[1], args[2], args[3]];
             } else if (nb_args === 5) {
                 // Set the custom color for the slot number defined by the 1st argument to the color defined by following arguments in rgba format.
-                slot_nb = Math.floor(args[0]);
-                slots[slot_nb].color_custom = [args[1], args[2], args[3], args[4]];
+                s.color_custom = [args[1], args[2], args[3], args[4]];
             }
             update_preset_metadata_pattr(slot_nb);
             update_filled_slots_dict();
@@ -862,10 +865,30 @@ function resolve_metadata_pattr_alias() {
 resolve_metadata_pattr_alias.local = 1;
 
 function get_metadata_pattr_address() {
-    is_listening_to_clientlist = is_listening_to_clientlist > 1 ? is_listening_to_clientlist : 1; // 3 if setting timestamp, 2 if setting color mode, 1 otherwise
+    is_listening_to_clientlist = 1;
     to_pattrstorage("getclientlist");
 }
 get_metadata_pattr_address.local = 1;
+
+function needs_metadata_pattr() {
+    // Whether any enabled feature requires the [pattr preset_metadata] object
+    return use_uid || timestamp || color_mode_candidate > 1;
+}
+needs_metadata_pattr.local = 1;
+
+function on_metadata_pattr_ready() {
+    // Called once [pattr preset_metadata] is found and addressable by the pattrstorage (directly or through its alias),
+    // whatever triggered the connection (use_uid, timestamp or color_mode).
+    is_listening_to_clientlist = 0;
+    waiting_for_alias = null;
+    if (color_mode_candidate > 1) {
+        color_mode = color_mode_candidate;
+    }
+    // Load metadata of presets that were listed before the connection was made (only slots not loaded yet are fetched)
+    to_pattrstorage("getslotlist");
+    paint_base();
+}
+on_metadata_pattr_ready.local = 1;
 
 function update_preset_metadata_pattr(s) {
     to_pattrstorage("setstoredvalue", "preset_metadata", s, slots[s].export_metadata());
@@ -877,9 +900,16 @@ function get_all_presets_metadata() {
             metadata_updated = false;
         if (filled_slots.length) {
             for (var i = 0; i < filled_slots.length; i++) {
-                get_preset_metadata(filled_slots[i]);
+                // Only fetch metadata for slots we don't already know about.
+                // meta_loaded is reset by slot.clear() (resync, read, move, pattrstorage change) and on delete.
+                if (!slots[filled_slots[i]].meta_loaded) {
+                    get_preset_metadata(filled_slots[i]);
+                }
             }
             requested_slot = -1;
+            if (use_uid) {
+                dedupe_uids();
+            }
         }
         if (metadata_updated) {
             trigger_writeagain();
@@ -887,6 +917,41 @@ function get_all_presets_metadata() {
     }
 }
 get_all_presets_metadata.local = 1;
+
+function dedupe_uids() {
+    // Presets created outside of tc.preset (copy, fillempty, storenext, or a hand-edited file) can end up sharing a uid.
+    // The lowest numbered preset keeps it, the others get a new one.
+    var seen = {};
+    for (var i = 0; i < filled_slots.length; i++) {
+        var s = filled_slots[i];
+        var uid = slots[s].uid;
+        if (uid) {
+            if (seen.hasOwnProperty(uid)) {
+                slots[s].uid = generateUID();
+                update_preset_metadata_pattr(s);
+                metadata_updated = true;
+            }
+            seen[slots[s].uid] = s;
+        }
+    }
+}
+dedupe_uids.local = 1;
+
+function prepare_new_preset_metadata() {
+    // Before letting pattrstorage store a new preset by itself (storenext), fill [pattr preset_metadata] with fresh metadata
+    // so that the new preset doesn't inherit the one of the last recalled preset (uid, timestamps, color)
+    if (metadata_pattr) {
+        var tmp = new slot();
+        if (use_uid) tmp.uid = generateUID();
+        if (timestamp) {
+            var date = new Date().toISOString();
+            tmp.created = date;
+            tmp.modified = date;
+        }
+        metadata_pattr.message(tmp.export_metadata());
+    }
+}
+prepare_new_preset_metadata.local = 1;
 
 function get_preset_metadata(s) {
     requested_slot = s;
@@ -907,6 +972,7 @@ function get_preset_metadata(s) {
     } else {
         preset_metadata(metadata_val);
     }
+    slots[s].meta_loaded = true;
 }
 get_preset_metadata.local = 1;
 
@@ -948,12 +1014,14 @@ function anything() {
         var v = arrayfromargs(arguments)[0];
             v = Math.floor(v);
         if (v >= 0) {
+            get_slot(v);
             if (slots[v].lock > 0) {
                 error('cannot delete locked slot ' + v + '\n');
             } else {
                 slots[v].name = null;
                 slots[v].interp = -1;
                 slots[v].filled = false;
+                slots[v].meta_loaded = false;
                 if (active_slot == v) {
                     active_slot = 0;
                     selected_slot = 0;
@@ -984,8 +1052,15 @@ function anything() {
         // should be ignored by tc.preset (and sent to psto when applicable)
         // active, alias, clientlist, current, edited, interp, priority, slotname, subscription, read, resolvealias, write
         return
+    } else if (messagename == "storeagain" && active_slot > 0) {
+        // Go through store() so the preset keeps its own metadata (uid, color, created) and gets its modified timestamp updated,
+        // instead of storing whatever [pattr preset_metadata] currently holds
+        store(active_slot);
     } else if (mess_with_presets.indexOf(messagename) > -1 ) {
         // If the called function messes with presets, we resync the jsui
+        if (messagename == "storenext") {
+            prepare_new_preset_metadata();
+        }
         var args = arrayfromargs(arguments);
         args.unshift(messagename);
         to_pattrstorage.apply(null, args);
@@ -1019,22 +1094,18 @@ function pattrstorage(v) {
 function slotlist() {
     filled_slots = arrayfromargs(arguments);
     // post('get filled slots list for', pattrstorage_name, ' : ', filled_slots, '\n');
+    slots_highest = filled_slots.length ? filled_slots[filled_slots.length - 1] : 0;
     if (filled_slots.length) {
-
-        // If the highest numbered preset is above the maximum number of displayed presets, we need to extend slots[]
-        slots_highest = filled_slots[filled_slots.length - 1];
-        if (slots_count_display < slots_highest) {
-            for (var i = slots_count_display + 1; i <= slots_highest; i++) {
-                slots[i] = new slot();
-            }
-        }
+        // If the highest numbered preset is above the maximum number of displayed presets, we need to extend slots[] (existing slots are kept)
+        get_slot(slots_highest);
         for (var i = 0; i < filled_slots.length; i++) {
             slots[filled_slots[i]].filled = true;
         }
         to_pattrstorage("getslotnamelist");
         get_all_presets_metadata();
-        update_filled_slots_dict();
     }
+    // Always refresh the dict, so that it gets emptied when no preset is left
+    update_filled_slots_dict();
 }
 
 function slotname() {
@@ -1043,6 +1114,7 @@ function slotname() {
     var name = args[1];
     if (slot === 'done') return;
     if (slot > 0 && name !== "(undefined)") {
+        get_slot(slot);
         if (slots[slot].filled === false && name !== "<(unnamed)>") {
             // Removing parenthesis automatically added by pattrstorage if the preset has a name but isn't filled
             name = name.slice(1, -1);
@@ -1093,7 +1165,8 @@ make_slotname_unique.local = 1;
 
 function text() {
     var input = arrayfromargs(arguments).join(' ');
-    if (is_typing_name && input != slots[selected_slot].name) {
+    if (is_typing_name) {
+        // Always restore the textedit, even if the name is unchanged, otherwise it stays stuck on top of the UI
         restore_textedit();
     }
     setslotname(input);
@@ -1117,6 +1190,7 @@ function recall() {
     var trg_slot_exists = filled_slots.indexOf(trg_slot) > -1;
 
     if ((src_slot == 0 || src_slot_exists) || (trg_slot == 0 || trg_slot_exists )) {
+        get_slot(Math.max(src_slot, trg_slot, previous_active_slot, active_slot));
         for (var i = 0; i < filled_slots.length; i++) {
             slots[filled_slots[i]].interp = -1;
         }
@@ -1190,6 +1264,8 @@ function recallmulti() {
     
     for (var i = 0; i < args.length; i++) {
         var slot = Math.floor(args[i]);
+        if (!(slot >= 0)) continue;
+        get_slot(slot);
         var weight = args[i] % 1.;
         if (weight == 0) weight = 1;
         summed_weight += weight;
@@ -1214,8 +1290,9 @@ function recallmulti() {
 
 function store(v) {
     v = Math.floor(v);
-    if (v < 0) return;
-    if (slots[v] && slots[v].lock > 0) {
+    if (!(v >= 0)) return;
+    get_slot(v);
+    if (slots[v].lock > 0) {
         error('cannot overwrite locked slot ' + v + '\n');
     } else {
         var recalc_rows_flag = scrollable && v > slots_highest;
@@ -1253,6 +1330,8 @@ function store(v) {
 
             // Updating metadata in pattr object before storing in pattrstorage
             metadata_pattr.message(slots[v].export_metadata());
+            // Metadata for this slot is now known, no need to fetch it back on the next slotlist
+            slots[v].meta_loaded = true;
         }
 
         to_pattrstorage("store", v);
@@ -1317,7 +1396,7 @@ function lockedslots() {
     }
     if (locked_slots.length) {
         for (var i = 0; i < locked_slots.length; i++) {
-            slots[locked_slots[i]].lock = 1;
+            get_slot(locked_slots[i]).lock = 1;
             if (locked_slots[i] == selected_slot) {
                 select(selected_slot);
             }
@@ -1328,12 +1407,9 @@ function lockedslots() {
 function move() {
     var args = arrayfromargs(arguments);
     if (args.length < 2) return;
-    var src_slot = args[0]; // Preset to move
-    var dst_slot = args[1]; // Destination slot
-    if (src_slot == dst_slot || !(src_slot <= slots_highest && dst_slot <= slots_count_display) || slots[src_slot].filled === false) {
-        if (is_dragging) {
-            
-        }
+    var src_slot = Math.floor(args[0]); // Preset to move
+    var dst_slot = Math.floor(args[1]); // Destination slot
+    if (src_slot < 1 || dst_slot < 1 || src_slot == dst_slot || !(src_slot <= slots_highest && dst_slot <= slots_count_display) || slots[src_slot].filled === false) {
         return;
     }
     is_moving = 1;
@@ -1446,8 +1522,7 @@ function resolvealias(alias, client) {
         if (waiting_for_alias === 'preset_metadata') {
             if (client) {
                 // All good, alias already set
-                is_listening_to_clientlist = 0;
-                return
+                on_metadata_pattr_ready();
             } else {
                 // No alias defined yet, we need to query the entire clientlist to get the correct address
                 get_metadata_pattr_address();
@@ -1463,16 +1538,13 @@ function clientlist() {
         // Here we look for a 'preset_metadata' client, which is can be in a sublevel of the pattr hierarchy...
         if (client.indexOf(target, client.length - target.length) !== -1) { //...hence checking the end of the client address (same as endsWith())
             metadata_pattr_address = target;
-            if (is_listening_to_clientlist == 1) {
-                // Define an alias for preset_metadata in case it is not in the root pattrstorage level
+            is_listening_to_clientlist = 0;
+            if (client != target) {
+                // Define an alias for preset_metadata when it is not in the root pattrstorage level,
+                // whatever triggered the connection (use_uid, timestamp or color_mode)
                 to_pattrstorage('alias', client, 'preset_metadata');
             }
-            if (is_listening_to_clientlist == 2) {
-                // post("preset_metadata pattr object found and client to bound pattrstorage. Switching to color mode", color_mode_candidate, '\n');
-                color_mode = color_mode_candidate;
-            }
-            is_listening_to_clientlist = 0;
-            paint_base();
+            on_metadata_pattr_ready();
         } else if (client == "done") {
             error("A [pattr preset_metadata] object has been found but seems to be invisible to the pattrstorage.\n")
             is_listening_to_clientlist = 0;
@@ -1504,7 +1576,8 @@ function find_pattrstorage(name) {
         slots_clear();
         // this.patcher.hiddenconnect(pattrstorage_obj, 0, this.box, 0);
         // post('lets find presets_metata pattr for', name, '\n');
-        if (use_uid || color_mode > 1) connect_to_metadata_pattr();
+        // color_mode_candidate holds the requested color mode, which may have been restored from the patcher before the pattrstorage was found
+        if (needs_metadata_pattr()) connect_to_metadata_pattr();
         if (psto_auto_link_task.running) psto_auto_link_task.cancel();
         to_pattrstorage("getslotlist");
         to_pattrstorage("getlockedslots");
@@ -1546,22 +1619,30 @@ function slots_clear() {
 }
 slots_clear.local = 1;
 
+function get_slot(i) {
+    // Returns slots[i], creating it (and any missing slot below it) if needed so slots[] never has holes.
+    // i is expected to be a non-negative slot number.
+    i = Math.floor(i);
+    for (var j = slots.length; j <= i; j++) {
+        slots[j] = new slot();
+    }
+    return slots[i];
+}
+get_slot.local = 1;
+
 function get_slot_index(x, y) {
-    // Returns which slot is hovered by the mouse
-    for (var i = 1; i <= true_slots_count_display; i++) {
-        var slot = slots[i];
-        if (layout === 0) {
-            if (y > (slot.top - half_spacing) && y < (slot.bottom + half_spacing) && x > (slot.left - half_spacing) && x < (slot.right + half_spacing)) {
-                return i;
-            }
-        } else if (layout === 1) {
-            if (y > (slot.top - half_spacing) && y < (slot.bottom + half_spacing)) {
-                return i;
-            }
-        }
-	
-	}
-	return -1;
+    // Returns which slot is hovered by the mouse.
+    // Computed from the grid geometry: each slot's hit area
+    // is the slot itself plus half the spacing around it, so cells are (slot_size + spacing) wide,
+    // starting at margin - half_spacing. In list layout, x is ignored.
+    var pitch = slot_size + spacing;
+    var row = Math.floor((y - margin + half_spacing) / pitch);
+    var col = layout === 0 ? Math.floor((x - margin + half_spacing) / pitch) : 0;
+    if (row < 0 || col < 0 || col >= columns || row >= rows) {
+        return -1;
+    }
+    var i = 1 + row * columns + col;
+    return i <= true_slots_count_display ? i : -1;
 }
 get_slot_index.local = 1;
 
@@ -2130,6 +2211,23 @@ function notifydeleted(){
     if (psto_auto_link_task.valid) {
         psto_auto_link_task.freepeer();
     }
+
+    if (init_tsk && init_tsk.valid) {
+        init_tsk.cancel();
+        init_tsk.freepeer();
+    }
+    // Only exists in jsui. Stop listening to the box that's being deleted.
+    if (pres_rect) {
+        pres_rect.silent = 1;
+        if (typeof pres_rect.freepeer === "function") {
+            pres_rect.freepeer();
+        }
+        pres_rect = null;
+    }
+    // Release the named dictionary holding the presets list
+    if (filled_slots_dict) {
+        filled_slots_dict.freepeer();
+    }
 }
 
 // ATTRIBUTES DECLARATION
@@ -2147,7 +2245,7 @@ getpattrstorage.local = 1;
 function setpattrstorage(v){
     // This method is called for the first time when the patch is loading, before the loadbang (not all objects are instanciated yet)
     // With v being the value stored whithin the patcher
-    if (v == null || v == 0 || v == "" | v.lastIndexOf('#') === 0) {
+    if (v == null || v == 0 || v == "" || (typeof v === "string" && v.lastIndexOf('#') === 0)) {
         pattrstorage_name = null;
         pattrstorage_obj = null;
     } else  {
@@ -2313,7 +2411,7 @@ function setfontsize(v){
     if (arguments.length) {
         font_size = Math.max(2, v);
     } else {
-        font_size = 14;
+        font_size = 13;
     }
 	if (layout == 1) {
         paint_base();
@@ -2450,7 +2548,7 @@ setselect_mode.local = 1;
 
 declareattribute("drag_mode", null, null, 1, { style: "enumindex", enumvals: ["Disabled", "Move", "Interpolate"], default: 1, label: "Drag Mode", paint: 1 });
 
-declareattribute("interp_mode", null, null, 1, { style: "enumindex", enumvals: ["Disabled", "In-Line Interp", "Multi Interp"], default: 1, label: "Drag Mode"});
+declareattribute("interp_mode", null, null, 1, { style: "enumindex", enumvals: ["Disabled", "In-Line Interp", "Multi Interp"], default: 1, label: "Interpolation Mode"});
 
 declareattribute("interp_multi_radius", null, null, 1, { type: "float", min: 1, default: 1.5, label: "Interp Multi Radius" });
 
@@ -2458,13 +2556,16 @@ declareattribute("color_mode", null, "setcolor_mode", 1, {type: "long", min: 0, 
 function setcolor_mode(v){
     v = Math.floor(v);
     v = Math.max(0, Math.min(3, v));
+    color_mode_candidate = v; // Requested color mode. Applied once the [pattr preset_metadata] is reachable for modes 2 and 3
     // For color modes 2 and 3 (select and custom),
     // we need to ensure there's a [pattr preset_metadata] somewhere to store the preset color
     if (v >= 2 ) {
         if (metadata_pattr == null) {
-            is_listening_to_clientlist = 2;
-            color_mode_candidate = v;
-            connect_to_metadata_pattr();
+            // When restoring the attribute at patch load, the pattrstorage isn't found yet:
+            // find_pattrstorage() will connect to the metadata pattr and apply the color mode later
+            if (pattrstorage_obj != null) {
+                connect_to_metadata_pattr();
+            }
         } else if (metadata_pattr.valid) {
             color_mode = v;
             paint_base();
@@ -2574,8 +2675,13 @@ function setuse_uid(v){
     var new_val = v == 1 ? 1 : 0;
     if (new_val != use_uid && new_val == 1) {
         use_uid = 1;
-        connect_to_metadata_pattr();
-        to_pattrstorage("getslotlist");
+        if (pattrstorage_obj != null) {
+            if (metadata_pattr == null) {
+                connect_to_metadata_pattr(); // Reloads slot list once connected
+            } else {
+                to_pattrstorage("getslotlist");
+            }
+        }
     }
     use_uid = new_val;
 }
@@ -2586,8 +2692,9 @@ function settimestamp(v){
     var new_val = v === 1;
     if (new_val) {
         if (metadata_pattr == null) {
-            is_listening_to_clientlist = 3;
-            connect_to_metadata_pattr();
+            if (pattrstorage_obj != null) {
+                connect_to_metadata_pattr();
+            }
         } else if (!metadata_pattr.valid) {
             error("Connection with [pattr preset_metadata] lost\n");
             metadata_pattr = null;
