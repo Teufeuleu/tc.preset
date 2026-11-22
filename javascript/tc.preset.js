@@ -803,23 +803,23 @@ function setcolor() {
         var args = arrayfromargs(arguments);
         var nb_args = args.length;
         var slot_nb = selected_slot;
-        if (nb_args < 1 && nb_args > 5) {
+        if (nb_args < 1 || nb_args > 5 || nb_args === 3) {
             error("color: wrong number of arguments.");
         } else  {
-            if (nb_args == 0) {
+            if (nb_args === 0) {
                 // Reset colors of selected slot to default values
                 slots[selected_slot].init_color();
-            } else if (nb_args == 1) {
+            } else if (nb_args === 1) {
                 // Set the color index of the currently selected slot (for when color_mode is 2)
                 slots[selected_slot].color_index = Math.floor(args);
-            } else if (nb_args == 2) {
+            } else if (nb_args === 2) {
                 // Set the color index to the 2nd argument for the slot number defined by the 1st argument
                 slot_nb = Math.floor(args[0]);
                 slots[slot_nb].color_index = Math.floor(args[1]);
-            } else if (nb_args == 4) {
+            } else if (nb_args === 4) {
                 // Set the custom color of the currently selected slot (for when color_mode is 3)
                 slots[selected_slot].color_custom = [args[0], args[1], args[2], args[3]];
-            } else if (nb_args == 5) {
+            } else if (nb_args === 5) {
                 // Set the custom color for the slot number defined by the 1st argument to the color defined by following arguments in rgba format.
                 slot_nb = Math.floor(args[0]);
                 slots[slot_nb].color_custom = [args[1], args[2], args[3], args[4]];
@@ -970,7 +970,7 @@ function anything() {
                     if (!is_dragging) {
                         outlet(0, "delete", v);
                         if (selected_slot == v) {
-                            selected_slot == 0
+                            selected_slot = 0;
                             outlet(2, 'set');
                             outlet(3, 'set', 0);
                         }
@@ -2024,7 +2024,7 @@ function ondrag(x,y,but,cmd,shift,capslock,option,ctrl)
                             interp_amount = 1;
                         } else if (prev_filled_slot > 0 && next_filled_slot > 0) {
                             interp_amount = (last_hovered + relative_dist_from_start - prev_filled_slot) / (next_filled_slot - prev_filled_slot);
-                            interp_amount = Math.min(interp_amount, Math.max(interp_amount, 0), 1);
+                            interp_amount = Math.min(Math.max(interp_amount, 0), 1);
                         }
                         if (prev_filled_slot !== -1 || next_filled_slot !== -1) {
                             if (recall_passthrough) {
@@ -2496,7 +2496,7 @@ function setcolor2(){
     if (arguments.length == 4) {
         color_wheel(2, arguments[0], arguments[1], arguments[2], arguments[3]);
     } else if (arguments.length == 0) {
-        color_wheel(0.679, 0.405, 0.669,1);
+        color_wheel(2, 0.679, 0.405, 0.669,1);
     } else {
         error('color_2: wrong number of arguments\n');
     }
