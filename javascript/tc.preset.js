@@ -1166,7 +1166,8 @@ make_slotname_unique.local = 1;
 function text() {
     var input = arrayfromargs(arguments).join(' ');
     if (is_typing_name) {
-        // Always restore the textedit, even if the name is unchanged, otherwise it stays stuck on top of the UI
+        // Note: This will work only if an edit has been made to the text (even if the text ends up being the same).
+        // If not edit has been made, [textedit] won't send the text after hitting enter to validate, so only a onidleout or click can restore_textedit.
         restore_textedit();
     }
     setslotname(input);
