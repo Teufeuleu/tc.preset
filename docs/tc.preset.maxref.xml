@@ -3,7 +3,7 @@
 <c74object name='tc.preset' category='jsui, preset, pattrstorage'>
 
 	<digest>
-		A jsui replacement for the preset object.
+		A jsui/v8ui replacement for the preset object.
 	</digest>
 	<description>
 		tc.preset is a <o>jsui</o> /<o>v8ui</o> clone of the <o>preset</o> object, but loaded with more features, such as preset organization through drag and drop, display as a scrollable list, colored slots...
@@ -91,6 +91,11 @@
 			<description>Recalls the nth filled preset. Example: 'recall_filled 3' will recall the third available filled preset from the preset list, regardless of its slot number.
 			</description>
 		</method>
+		<method name="recallselected">
+			<digest>Recall selected slot</digest>
+			<description>Recall a preset in the currently selected slot, which is typically the last recalled or stored slot, unless click_mode is set to 1 (Select).
+			</description>
+		</method>
 		<method name="resync">
 			<digest>Resync the jsui to the pattrstorage</digest>
 			<description>The word 'resync' will repopulate the jsui with the current preset list from the pattrstorage. It is usefull in case you add/remove/edit presets without using the jsui.
@@ -106,6 +111,11 @@
 			<digest>Set the name of the selected preset</digest>
 			<description>The word 'setslotname' followed by a symbol sets that symbol as the name of the currently selected preset in the jsui.
 				Note that if select_mode is set to 1, the selected preset is not necessarily the last recalled one.
+			</description>
+		</method>
+		<method name="storeselected">
+			<digest>Store a preset in the selected slot</digest>
+			<description>Store a preset in the currently selected slot, which is typically the last recalled or stored slot, unless click_mode is set to 1 (Select).
 			</description>
 		</method>
 		<method name="text">

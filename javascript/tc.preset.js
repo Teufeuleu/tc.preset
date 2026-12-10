@@ -1289,6 +1289,12 @@ function recallmulti() {
     mgraphics.redraw();
 }
 
+function recallselected() {
+    if (selected_slot > -1) {
+        to_pattrstorage('recall', selected_slot);
+    }
+}
+
 function store(v) {
     v = Math.floor(v);
     if (!(v >= 0)) return;
@@ -1365,6 +1371,12 @@ function store(v) {
             // We writagain only if stored preset is > 0
             trigger_writeagain();
         }
+    }
+}
+
+function storeselected() {
+    if (selected_slot > -1) {
+        store(selected_slot);
     }
 }
 
